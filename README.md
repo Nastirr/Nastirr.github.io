@@ -1,1 +1,291 @@
-# Nastirr.github.io
+
+<!-- Замените весь <script> на этот исправленный вариант -->
+<script>
+window.onerror = function(message, source, lineno, colno, error) {
+    console.error("Ошибка: " + message);
+    // Не блокируем игру alert(), только логгируем
+};
+
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const scoreDisplay = document.getElementById("score");
+const gyroButton = document.getElementById("gyroButton");
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let gravity = 0.5;
+let jumpPower = -15;
+let score = 0;
+let lastPlatformY = 0;
+let gameStarted = false;
+
+// Загрузка изображений с fallback
+let background = new Image();
+background.src = "background.png";
+
+let player_stand = new Image();
+player_stand.src = "player_stand.png";
+
+let player_fly = new Image();
+player_fly.src = "player_fly.png";
+
+let player = {
+    x: canvas.width / 2,
+    y: canvas.height - 100,
+    width: 50,
+    height: 50,
+    velocityY: 0,
+    velocityX: 0,
+    facing: 1,
+    onGround: false
+};
+
+let platforms = [];
+let platformWidth = 80;
+let platformHeight = 15;
+let platformGap = 120;
+
+class Platform {
+    constructor(x, y, type="static") {
+        this.x = x;
+        this.y = y;
+        this.width = platformWidth;
+        this.height = platformHeight;
+        this.type = type;
+        this.broken = false;
+        this.direction = 1;
+    }
+
+    update() {
+        if (this.type === "moving") {
+            this.x += 2 * this.direction;
+            if (this.x <= 0 || this.x + this.width >= canvas.width) {
+                this.direction *= -1;
+            }
+        }
+    }
+
+    draw() {
+        if (this.type === "static") ctx.fillStyle = "#4CAF50";
+        if (this.type === "moving") ctx.fillStyle = "#FF9800";
+        if (this.type === "break") ctx.fillStyle = this.broken ? "#999" : "#f44336";
+
+        if (!this.broken) {
+            ctx.fillRect(this.x, this.y, this.width, this.height);
+            // Обводка для видимости
+            ctx.strokeStyle = "#333";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(this.x, this.y, this.width, this.height);
+        }
+    }
+}
+
+function createPlatforms() {
+    platforms = [];
+    let y = canvas.height - 50;
+    // Стартовая платформа под игроком
+    platforms.push(new Platform(canvas.width/2 - platformWidth/2, canvas.height - 50, "static"));
+    
+    while (y > -platformGap) {
+        let x = Math.random() * (canvas.width - platformWidth);
+        let type = Math.random() > 0.8 ? "moving" : (Math.random() > 0.9 ? "break" : "static");
+        platforms.push(new Platform(x, y, type));
+        y -= platformGap;
+    }
+}
+
+function update() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // ФОН: если картинка не загрузилась — рисуем градиент
+    if (background.complete && background.naturalHeight !== 0) {
+        ctx.drawImage(background, 0, 0, canvas.width, canvas.height);
+    } else {
+        let gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        gradient.addColorStop(0, "#87CEEB");
+        gradient.addColorStop(1, "#E0F7FA");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
+    // Физика
+    player.velocityY += gravity;
+    player.y += player.velocityY;
+    player.x += player.velocityX;
+
+    // Границы экрана
+    if (player.x > canvas.width - player.width) {
+        player.x = canvas.width - player.width;
+        player.velocityX = 0;
+    }
+    if (player.x < 0) {
+        player.x = 0;
+        player.velocityX = 0;
+    }
+
+    player.onGround = false;
+
+    platforms.forEach(platform => {
+        platform.update();
+
+        // Коллизия: только при падении вниз
+        if (
+            player.velocityY > 0 &&
+            player.x + player.width > platform.x &&
+            player.x < platform.x + platform.width &&
+            player.y + player.height > platform.y &&
+            player.y + player.height < platform.y + platform.height + player.velocityY &&
+            !platform.broken
+        ) {
+            player.velocityY = jumpPower;
+            player.onGround = true;
+
+            // Начисление очков за новые платформы
+            if (platform.y < lastPlatformY - 10) {
+                score++;
+                scoreDisplay.innerText = score;
+                lastPlatformY = platform.y;
+            }
+
+            if (platform.type === "break") {
+                platform.broken = true;
+            }
+        }
+        platform.draw();
+    });
+
+    // Камера: скроллинг вверх
+    if (player.y < canvas.height / 3) {
+        let diff = canvas.height / 3 - player.y;
+        player.y = canvas.height / 3;
+
+        platforms.forEach(platform => {
+            platform.y += diff;
+            // Рециклинг платформ
+            if (platform.y > canvas.height) {
+                platform.y = -platformHeight;
+                platform.x = Math.random() * (canvas.width - platformWidth);
+                platform.broken = false;
+            }
+        });
+    }
+
+    // Отрисовка персонажа
+    ctx.save();
+    ctx.translate(player.x + player.width/2, player.y + player.height/2);
+    ctx.scale(player.facing, 1);
+
+    // Спрайт: летит, если не на земле
+    let sprite = player.onGround ? player_stand : player_fly;
+    
+    if (sprite.complete && sprite.naturalHeight !== 0) {
+        ctx.drawImage(sprite, -player.width/2, -player.height/2, player.width, player.height);
+    } else {
+        // Fallback: рисуем квадрат, если картинка не загрузилась
+        ctx.fillStyle = player.onGround ? "#4CAF50" : "#2196F3";
+        ctx.fillRect(-player.width/2, -player.height/2, player.width, player.height);
+        ctx.fillStyle = "#fff";
+        ctx.font = "12px Arial";
+        ctx.fillText("🐸", -10, 5);
+    }
+
+    ctx.restore();
+
+    // Game Over
+    if (player.y > canvas.height) {
+        setTimeout(() => {
+            alert("🎮 Game Over! Ваш счёт: " + score);
+            location.reload();
+        }, 100);
+        return;
+    }
+
+    requestAnimationFrame(update);
+}
+
+// Управление: гироскоп + клавиатура + тач
+gyroButton.addEventListener("click", () => {
+    if (typeof DeviceOrientationEvent.requestPermission === "function") {
+        DeviceOrientationEvent.requestPermission()
+            .then(permissionState => {
+                if (permissionState === "granted") {
+                    window.addEventListener("deviceorientation", handleOrientation);
+                    gyroButton.style.display = "none";
+                }
+            })
+            .catch(err => console.error("Гироскоп:", err));
+    } else {
+        window.addEventListener("deviceorientation", handleOrientation);
+        gyroButton.style.display = "none";
+    }
+});
+
+function handleOrientation(event) {
+    if (event.gamma !== null) {
+        player.velocityX = event.gamma * 0.4; // gamma: наклон влево/вправо
+    }
+}
+
+// Клавиатура для тестов на ПК
+window.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") player.velocityX = -8;
+    if (e.key === "ArrowRight") player.velocityX = 8;
+    if (e.key === " " && player.onGround) player.velocityY = jumpPower;
+});
+
+window.addEventListener("keyup", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        player.velocityX = 0;
+    }
+});
+
+// Тач-управление (свайпы)
+let touchStartX = 0;
+canvas.addEventListener("touchstart", (e) => {
+    touchStartX = e.touches[0].clientX;
+    e.preventDefault();
+}, {passive: false});
+
+canvas.addEventListener("touchmove", (e) => {
+    let touchX = e.touches[0].clientX;
+    let diff = touchX - touchStartX;
+    player.velocityX = diff * 0.2;
+    e.preventDefault();
+}, {passive: false});
+
+canvas.addEventListener("touchend", () => {
+    player.velocityX = 0;
+});
+
+// Запуск игры после загрузки изображений
+let imagesLoaded = 0;
+const totalImages = 3;
+
+function checkStart() {
+    imagesLoaded++;
+    if (imagesLoaded >= totalImages || !gameStarted) {
+        // Запускаем, даже если не все картинки загрузились (fallback)
+        if (!gameStarted) {
+            gameStarted = true;
+            createPlatforms();
+            update();
+        }
+    }
+}
+
+background.onload = background.onerror = checkStart;
+player_stand.onload = player_stand.onerror = checkStart;
+player_fly.onload = player_fly.onerror = checkStart;
+
+// Если картинки кэшированы и onload не сработает
+if (background.complete) checkStart();
+if (player_stand.complete) checkStart();
+if (player_fly.complete) checkStart();
+
+// Ресайз окна
+window.addEventListener("resize", () => {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+});
+</script>
